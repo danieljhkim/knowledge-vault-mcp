@@ -1,0 +1,160 @@
+
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Obsidian MCP Vault Schema",
+  "description": "Formal frontmatter schemas for agent-operable Obsidian notes.",
+  "type": "object",
+
+  "definitions": {
+    "base": {
+      "type": "object",
+      "required": ["type", "created"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Canonical note type"
+        },
+        "created": {
+          "type": "string",
+          "format": "date",
+          "description": "Creation date (YYYY-MM-DD)"
+        },
+        "updated": {
+          "type": "string",
+          "format": "date",
+          "description": "Last update date (YYYY-MM-DD)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "paused", "done", "archived"]
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": true
+    },
+
+    "daily": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "properties": {
+            "type": { "const": "daily" }
+          }
+        }
+      ]
+    },
+
+    "journal": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "properties": {
+            "type": { "const": "journal" }
+          }
+        }
+      ]
+    },
+
+    "idea": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "required": ["title"],
+          "properties": {
+            "type": { "const": "idea" },
+            "title": { "type": "string" }
+          }
+        }
+      ]
+    },
+
+    "plan": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "required": ["title", "goal"],
+          "properties": {
+            "type": { "const": "plan" },
+            "title": { "type": "string" },
+            "goal": {
+              "type": "string",
+              "description": "Path to related goal note"
+            }
+          }
+        }
+      ]
+    },
+
+    "project": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "required": ["title"],
+          "properties": {
+            "type": { "const": "project" },
+            "title": { "type": "string" },
+            "plan": {
+              "type": "string",
+              "description": "Path to parent plan or goal"
+            }
+          }
+        }
+      ]
+    },
+
+    "decision": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "required": ["title", "context"],
+          "properties": {
+            "type": { "const": "decision" },
+            "title": { "type": "string" },
+            "context": { "type": "string" },
+            "related_projects": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      ]
+    },
+
+    "goal": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "required": ["title", "metric"],
+          "properties": {
+            "type": { "const": "goal" },
+            "title": { "type": "string" },
+            "metric": {
+              "type": "string",
+              "description": "How success is measured"
+            }
+          }
+        }
+      ]
+    },
+
+    "review": {
+      "allOf": [
+        { "$ref": "#/definitions/base" },
+        {
+          "required": ["period"],
+          "properties": {
+            "type": { "const": "review" },
+            "period": {
+              "type": "string",
+              "enum": ["weekly", "monthly", "quarterly"]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "root": "/Users/daniel/repos/obsidian-note/vault",
+  "structure": {
+    "inbox": "00-Inbox",
+    "daily": "01-Daily",
+    "todos": "02-TODOs",
+    "journal": "03-Journal",
+    "plans": "04-Plans",
+    "projects": "05-Projects",
+    "decisions": "06-Decisions",
+    "learning": "07-Learning",
+    "resources": "08-Resources",
+    "tools": "09-Tools",
+    "ideas": "10-Ideas",
+    "notes": "11-Notes",
+    "scratchpad": "12-Scratchpad",
+    "goals": "13-Goals",
+    "reviews": "14-Reviews",
+    "archive": "15-Archive"
+  },
+  "agent_policies": {
+    "journal": {
+      "read_only": true
+    },
+    "decisions": {
+      "immutable": true
+    }
+  }
+}
