@@ -33,6 +33,19 @@ _NOTE_TYPES = {
 
 _APPEND_ALLOWED_TYPES = {"daily", "project", "review", "note"}
 _REVIEW_PERIODS = {"weekly", "monthly", "quarterly"}
+_REQUIRED_STRUCTURE_KEYS = {
+    "inbox",
+    "daily",
+    "journal",
+    "plans",
+    "projects",
+    "decisions",
+    "ideas",
+    "notes",
+    "goals",
+    "reviews",
+    "archive",
+}
 
 
 class CreateNoteInput(BaseModel):
@@ -200,7 +213,7 @@ class GetVaultManifestOutput(BaseModel):
 
 class NotesService:
     def __init__(self, vault_root: Path) -> None:
-        self.vault_root = vault_root
+        self.vault_root = vault_root.resolve()
 
     def create_note(self, req: CreateNoteInput) -> CreateNoteOutput:
         note_date = _validated_date(req.date) if req.date else _today()
@@ -210,7 +223,9 @@ class NotesService:
             note_date=note_date,
             extras=req.frontmatter,
         )
-        target = self._path_for_new_note(req.note_type, req.title, note_date, frontmatter)
+        target = self._path_for_new_note(
+            req.note_type, req.title, note_date, frontmatter
+        )
         if target.exists():
             raise InvalidInputError("note already exists")
 
@@ -221,7 +236,7 @@ class NotesService:
         return CreateNoteOutput(path=str(target.relative_to(self.vault_root)))
 
     def append_section(self, req: AppendSectionInput) -> AppendSectionOutput:
-        path = resolve_vault_path(self.vault_root, req.path)
+        path = self._resolve_note_path(req.path, for_write=True)
         if not path.exists():
             raise InvalidInputError("note does not exist")
 
@@ -241,7 +256,7 @@ class NotesService:
         return AppendSectionOutput(path=str(path.relative_to(self.vault_root)))
 
     def update(self, req: UpdateInput) -> UpdateOutput:
-        path = resolve_vault_path(self.vault_root, req.path)
+        path = self._resolve_note_path(req.path, for_write=True)
         if not path.exists():
             raise InvalidInputError("note does not exist")
         self._assert_path_modifiable(path)
@@ -249,13 +264,15 @@ class NotesService:
         text = path.read_text(encoding="utf-8")
         frontmatter, _body = _split_frontmatter(text)
         if frontmatter:
-            path.write_text(_with_frontmatter(frontmatter, req.content), encoding="utf-8")
+            path.write_text(
+                _with_frontmatter(frontmatter, req.content), encoding="utf-8"
+            )
         else:
             path.write_text(req.content.rstrip("\n") + "\n", encoding="utf-8")
         return UpdateOutput(path=str(path.relative_to(self.vault_root)))
 
     def read_note(self, req: ReadNoteInput) -> ReadNoteOutput:
-        path = resolve_vault_path(self.vault_root, req.path)
+        path = self._resolve_note_path(req.path)
         if not path.exists():
             raise InvalidInputError("note does not exist")
         return ReadNoteOutput(
@@ -285,9 +302,12 @@ class NotesService:
         inbox_root = self._folder_for_key("inbox")
         if inbox_rel.is_absolute() or not str(inbox_rel).startswith(f"{inbox_root}/"):
             raise PermissionDeniedError("inbox_path must be inside inbox folder")
-        source = resolve_vault_path(self.vault_root, str(inbox_rel))
+        source = self._resolve_note_path(str(inbox_rel))
         if not source.exists():
             raise InvalidInputError("inbox item does not exist")
+        if req.target_type not in _APPEND_ALLOWED_TYPES:
+            raise PermissionDeniedError("resolve_inbox target is immutable by policy")
+        self._assert_note_type_modifiable(req.target_type)
 
         body = source.read_text(encoding="utf-8")
         created = self.create_note(
@@ -297,19 +317,27 @@ class NotesService:
                 frontmatter={},
             )
         )
-        self.append_section(
-            AppendSectionInput(
-                path=created.path,
-                section="Inbox Capture",
-                content=body.strip(),
-                create_if_missing=True,
+        created_abs = self.vault_root / created.path
+        try:
+            self.append_section(
+                AppendSectionInput(
+                    path=created.path,
+                    section="Inbox Capture",
+                    content=body.strip(),
+                    create_if_missing=True,
+                )
             )
-        )
-        source.unlink()
-        return ResolveInboxOutput(source_path=req.inbox_path, target_path=created.path)
+            source.unlink()
+            return ResolveInboxOutput(
+                source_path=req.inbox_path, target_path=created.path
+            )
+        except Exception:
+            if created_abs.exists():
+                created_abs.unlink()
+            raise
 
     def archive_note(self, req: ArchiveNoteInput) -> ArchiveNoteOutput:
-        source = resolve_vault_path(self.vault_root, req.path)
+        source = self._resolve_note_path(req.path, for_write=True)
         if not source.exists():
             raise InvalidInputError("note does not exist")
         if self._is_in_archive(source):
@@ -344,7 +372,7 @@ class NotesService:
         return CreateReviewOutput(path=out.path)
 
     def validate_note(self, req: ValidateNoteInput) -> ValidateNoteOutput:
-        path = resolve_vault_path(self.vault_root, req.path)
+        path = self._resolve_note_path(req.path)
         if not path.exists():
             raise InvalidInputError("note does not exist")
 
@@ -395,7 +423,9 @@ class NotesService:
         if note_type == "review":
             period = str(frontmatter.get("period", "")).lower()
             if period not in _REVIEW_PERIODS:
-                raise InvalidInputError("review frontmatter.period must be weekly/monthly/quarterly")
+                raise InvalidInputError(
+                    "review frontmatter.period must be weekly/monthly/quarterly"
+                )
             return root / period / f"{note_date}.md"
 
         return root / f"{_slugify(title)}.md"
@@ -416,8 +446,13 @@ class NotesService:
             raise InvalidInputError("vault.json is invalid JSON") from exc
         if not isinstance(data, dict):
             raise InvalidInputError("vault.json must contain an object")
-        if not isinstance(data.get("structure"), dict):
+        structure = data.get("structure")
+        if not isinstance(structure, dict):
             raise InvalidInputError("vault.json missing structure")
+        for key in sorted(_REQUIRED_STRUCTURE_KEYS):
+            value = structure.get(key)
+            if not isinstance(value, str):
+                raise InvalidInputError(f"vault.json missing structure.{key}")
         return data
 
     def _schema_definitions(self) -> dict[str, Any]:
@@ -458,8 +493,32 @@ class NotesService:
             raise InvalidInputError("unsupported note_type")
         return self._folder_for_key(key)
 
+    def _resolve_note_path(
+        self, relative_path: str, *, for_write: bool = False
+    ) -> Path:
+        path = resolve_vault_path(self.vault_root, relative_path)
+        rel = path.relative_to(self.vault_root)
+        top = rel.parts[0] if rel.parts else ""
+
+        if for_write and top == "_Templates":
+            raise PermissionDeniedError("writes to _Templates are not allowed")
+        if not self._is_canonical_top_folder(top):
+            raise PermissionDeniedError("path must be inside a canonical vault folder")
+        return path
+
+    def _is_canonical_top_folder(self, folder: str) -> bool:
+        structure = self._manifest().get("structure", {})
+        if not isinstance(structure, dict):
+            return False
+        return any(
+            isinstance(value, str) and value == folder for value in structure.values()
+        )
+
     def _assert_path_modifiable(self, path: Path) -> None:
         note_type = self._note_type_for_path(path)
+        self._assert_note_type_modifiable(note_type)
+
+    def _assert_note_type_modifiable(self, note_type: str) -> None:
         if note_type == "archive":
             raise PermissionDeniedError("note is immutable by policy")
 
@@ -584,7 +643,9 @@ class NotesService:
         if note_type == "review":
             period = str(frontmatter.get("period", "")).lower()
             if period and period not in _REVIEW_PERIODS:
-                errors.append("field 'period' must be one of ['weekly', 'monthly', 'quarterly']")
+                errors.append(
+                    "field 'period' must be one of ['weekly', 'monthly', 'quarterly']"
+                )
 
         return errors
 

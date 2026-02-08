@@ -11,7 +11,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from .main import create_server
 
@@ -22,6 +22,12 @@ class _RpcRequest:
     method: str
     params: dict[str, Any]
     jsonrpc: str = "2.0"
+
+
+@dataclass(frozen=True)
+class _ReadMessageResult:
+    status: Literal["ok", "invalid", "eof"]
+    message: dict[str, Any] | None = None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,15 +46,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    server = create_server(config_path=args.config_path, audit_db_path=args.audit_db_path)
+    server = create_server(
+        config_path=args.config_path, audit_db_path=args.audit_db_path
+    )
 
     stdin = sys.stdin.buffer
     stdout = sys.stdout.buffer
 
     while True:
-        message = _read_message(stdin)
-        if message is None:
+        read_result = _read_message(stdin)
+        if read_result.status == "eof":
             return 0
+        if read_result.status == "invalid":
+            continue
+        message = read_result.message
+        if message is None:
+            continue
 
         req = _parse_request(message)
         if req is None:
@@ -85,7 +98,9 @@ def main(argv: list[str] | None = None) -> int:
                     _write_response(stdout, req.id, _tool_error("invalid tool name"))
                     continue
                 if not isinstance(arguments, dict):
-                    _write_response(stdout, req.id, _tool_error("arguments must be an object"))
+                    _write_response(
+                        stdout, req.id, _tool_error("arguments must be an object")
+                    )
                     continue
 
                 out = server.invoke_tool(name, arguments, context=None)
@@ -108,7 +123,9 @@ def main(argv: list[str] | None = None) -> int:
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps({"error": f"unsupported method: {req.method}"}),
+                            "text": json.dumps(
+                                {"error": f"unsupported method: {req.method}"}
+                            ),
                         }
                     ],
                     "isError": True,
@@ -121,7 +138,10 @@ def main(argv: list[str] | None = None) -> int:
                 req.id,
                 {
                     "content": [
-                        {"type": "text", "text": json.dumps({"error": "internal server error"})}
+                        {
+                            "type": "text",
+                            "text": json.dumps({"error": "internal server error"}),
+                        }
                     ],
                     "isError": True,
                 },
@@ -129,7 +149,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _tool_error(message: str) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": json.dumps({"error": message})}], "isError": True}
+    return {
+        "content": [{"type": "text", "text": json.dumps({"error": message})}],
+        "isError": True,
+    }
 
 
 def _parse_request(message: dict[str, Any]) -> _RpcRequest | None:
@@ -155,12 +178,12 @@ def _parse_request(message: dict[str, Any]) -> _RpcRequest | None:
     return _RpcRequest(id=req_id, method=method, params=params)
 
 
-def _read_message(stream) -> dict[str, Any] | None:
+def _read_message(stream) -> _ReadMessageResult:
     content_length = None
     while True:
         line = stream.readline()
         if not line:
-            return None
+            return _ReadMessageResult(status="eof")
         if line in (b"\n", b"\r\n"):
             break
         if b":" not in line:
@@ -173,27 +196,29 @@ def _read_message(stream) -> dict[str, Any] | None:
                 content_length = None
 
     if content_length is None or content_length < 0:
-        return None
+        return _ReadMessageResult(status="invalid")
 
     raw = stream.read(content_length)
     if not raw:
-        return None
+        return _ReadMessageResult(status="eof")
     try:
         decoded = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return None
+        return _ReadMessageResult(status="invalid")
     try:
         obj = json.loads(decoded)
     except json.JSONDecodeError:
-        return None
+        return _ReadMessageResult(status="invalid")
     if not isinstance(obj, dict):
-        return None
-    return obj
+        return _ReadMessageResult(status="invalid")
+    return _ReadMessageResult(status="ok", message=obj)
 
 
 def _write_response(stream, req_id: object | None, result: dict[str, Any]) -> None:
     envelope = {"jsonrpc": "2.0", "id": req_id, "result": result}
-    payload = json.dumps(envelope, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    payload = json.dumps(envelope, separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
     header = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
     stream.write(header)
     stream.write(payload)
@@ -202,4 +227,3 @@ def _write_response(stream, req_id: object | None, result: dict[str, Any]) -> No
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
-

@@ -8,8 +8,10 @@ from server.tools.notes import (
     ArchiveNoteInput,
     CreateNoteInput,
     CreateReviewInput,
+    GetVaultManifestInput,
     ListNotesInput,
     NotesService,
+    ReadNoteInput,
     ResolveInboxInput,
     UpdateInput,
     ValidateNoteInput,
@@ -111,12 +113,27 @@ def _service(tmp_path: Path) -> tuple[Path, NotesService]:
 
     templates = vault / "_Templates"
     templates.mkdir()
-    (templates / "Plan.md").write_text("# Plan -- {{title}}\n\n## Objective\n", encoding="utf-8")
-    (templates / "Decision.md").write_text("# Decision -- {{title}}\n\n## Context\n", encoding="utf-8")
-    (templates / "Review.md").write_text("# Review -- {{date}}\n\n## Highlights\n", encoding="utf-8")
-    (templates / "Note.md").write_text("# Note -- {{title}}\n\n## Notes\n", encoding="utf-8")
+    (templates / "Plan.md").write_text(
+        "# Plan -- {{title}}\n\n## Objective\n", encoding="utf-8"
+    )
+    (templates / "Decision.md").write_text(
+        "# Decision -- {{title}}\n\n## Context\n", encoding="utf-8"
+    )
+    (templates / "Review.md").write_text(
+        "# Review -- {{date}}\n\n## Highlights\n", encoding="utf-8"
+    )
+    (templates / "Note.md").write_text(
+        "# Note -- {{title}}\n\n## Notes\n", encoding="utf-8"
+    )
 
-    for folder in ["00-Inbox", "04-Plans", "06-Decisions", "11-Notes", "14-Reviews", "15-Archive"]:
+    for folder in [
+        "00-Inbox",
+        "04-Plans",
+        "06-Decisions",
+        "11-Notes",
+        "14-Reviews",
+        "15-Archive",
+    ]:
         (vault / folder).mkdir(parents=True, exist_ok=True)
 
     return vault, NotesService(vault_root=vault)
@@ -185,7 +202,9 @@ def test_update_replaces_body_and_preserves_frontmatter(tmp_path: Path) -> None:
         CreateNoteInput(note_type="note", title="Editable", frontmatter={})
     )
 
-    out = service.update(UpdateInput(path=created.path, content="# Rewritten\n\nupdated text"))
+    out = service.update(
+        UpdateInput(path=created.path, content="# Rewritten\n\nupdated text")
+    )
     assert out.path == created.path
     data = (vault / created.path).read_text(encoding="utf-8")
     assert data.startswith("---\n")
@@ -202,7 +221,54 @@ def test_update_enforces_agent_policy_immutability(tmp_path: Path) -> None:
     note.write_text("# Journal\n\nbody\n", encoding="utf-8")
 
     with pytest.raises(PermissionDeniedError):
-        service.update(UpdateInput(path="03-Journal/2026-02/2026-02-07.md", content="new body"))
+        service.update(
+            UpdateInput(path="03-Journal/2026-02/2026-02-07.md", content="new body")
+        )
+
+
+def test_read_note_rejects_non_canonical_folder(tmp_path: Path) -> None:
+    vault, service = _service(tmp_path)
+    template_file = vault / "_Templates" / "Note.md"
+    template_file.write_text("# Template\n", encoding="utf-8")
+
+    with pytest.raises(PermissionDeniedError):
+        service.read_note(ReadNoteInput(path="_Templates/Note.md"))
+
+
+def test_append_section_rejects_template_writes(tmp_path: Path) -> None:
+    vault, service = _service(tmp_path)
+    template_file = vault / "_Templates" / "Note.md"
+    template_file.write_text("# Template\n", encoding="utf-8")
+
+    with pytest.raises(PermissionDeniedError):
+        service.append_section(
+            AppendSectionInput(
+                path="_Templates/Note.md",
+                section="Notes",
+                content="x",
+                create_if_missing=True,
+            )
+        )
+
+
+def test_append_section_works_with_symlinked_vault_root(tmp_path: Path) -> None:
+    vault, _unused = _service(tmp_path)
+    link = tmp_path / "vault-link"
+    link.symlink_to(vault, target_is_directory=True)
+    service = NotesService(vault_root=link)
+
+    created = service.create_note(
+        CreateNoteInput(note_type="note", title="Via link", frontmatter={})
+    )
+    out = service.append_section(
+        AppendSectionInput(
+            path=created.path,
+            section="Follow-ups",
+            content="- item",
+            create_if_missing=True,
+        )
+    )
+    assert out.path == created.path
 
 
 def test_list_notes_by_type_and_status(tmp_path: Path) -> None:
@@ -233,6 +299,49 @@ def test_resolve_inbox_promotes_and_deletes_source(tmp_path: Path) -> None:
 
     assert not inbox.exists()
     assert (vault / out.target_path).exists()
+
+
+def test_resolve_inbox_rolls_back_created_note_on_append_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault, service = _service(tmp_path)
+    inbox = vault / "00-Inbox" / "capture.md"
+    inbox.write_text("capture text", encoding="utf-8")
+
+    def _boom(*_args, **_kwargs):
+        raise InvalidInputError("forced append failure")
+
+    monkeypatch.setattr(service, "append_section", _boom)
+
+    with pytest.raises(InvalidInputError):
+        service.resolve_inbox(
+            ResolveInboxInput(
+                inbox_path="00-Inbox/capture.md",
+                target_type="note",
+                title="Captured",
+            )
+        )
+
+    assert inbox.exists()
+    assert not (vault / "11-Notes" / "captured.md").exists()
+
+
+def test_resolve_inbox_preflight_blocks_immutable_target(tmp_path: Path) -> None:
+    vault, service = _service(tmp_path)
+    inbox = vault / "00-Inbox" / "capture.md"
+    inbox.write_text("capture text", encoding="utf-8")
+
+    with pytest.raises(PermissionDeniedError):
+        service.resolve_inbox(
+            ResolveInboxInput(
+                inbox_path="00-Inbox/capture.md",
+                target_type="journal",
+                title="Captured",
+            )
+        )
+
+    assert inbox.exists()
+    assert list((vault / "03-Journal").rglob("*.md")) == []
 
 
 def test_archive_note_moves_file_and_sets_status(tmp_path: Path) -> None:
@@ -266,3 +375,20 @@ def test_validate_note_reports_errors(tmp_path: Path) -> None:
     out = service.validate_note(ValidateNoteInput(path="11-Notes/bad.md"))
     assert out.valid is False
     assert "missing required field: created" in out.errors
+
+
+def test_manifest_requires_all_core_structure_keys(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "vault.json").write_text(
+        '{"structure": {"daily": "01-Daily"}}',
+        encoding="utf-8",
+    )
+    (vault / "vault.schema.json").write_text(
+        '{"definitions":{"base":{"required":["type","created"],"properties":{"type":{"type":"string"},"created":{"type":"string","format":"date"}}}}}',
+        encoding="utf-8",
+    )
+    service = NotesService(vault_root=vault)
+
+    with pytest.raises(InvalidInputError, match="vault.json missing structure.archive"):
+        service.get_vault_manifest(GetVaultManifestInput())
