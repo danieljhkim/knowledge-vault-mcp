@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vault Review Writer"
+  short_description: "Write weekly, monthly, and quarterly vault reviews"
+  default_prompt: "Write or update a review note in 14-Reviews using canonical sections and validate it."

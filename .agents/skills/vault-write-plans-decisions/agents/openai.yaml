@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vault Plans Decisions"
+  short_description: "Draft and maintain plan and decision notes"
+  default_prompt: "Create or update notes in 04-Plans and 06-Decisions with required frontmatter and validated structure."

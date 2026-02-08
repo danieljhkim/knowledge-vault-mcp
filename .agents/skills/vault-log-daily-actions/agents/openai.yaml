@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vault Daily Logger"
+  short_description: "Log completed work into daily vault notes"
+  default_prompt: "Create or update a daily note in 01-Daily and log actions and outcome notes for the target date."

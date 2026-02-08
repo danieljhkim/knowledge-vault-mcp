@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "note-vault-mcp"
+version = "0.1.0"
+description = "Local-first MCP server for safe administrative tools"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp",
+    "pydantic>=2",
+    "pyyaml",
+    "rich",
+    "typer",
+    "pytest",
+]
+
+[project.scripts]
+note-vault-mcp = "server.mcp_stdio:main"
+
+[tool.setuptools.packages.find]
+include = ["server*"]
+exclude = ["tests*", "docs*", "config*", "logs*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

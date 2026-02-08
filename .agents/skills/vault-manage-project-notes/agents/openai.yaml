@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vault Project Notes"
+  short_description: "Maintain project summaries and status notes"
+  default_prompt: "Create or update project notes in 05-Projects, including objective, scope, milestones, and next actions."
