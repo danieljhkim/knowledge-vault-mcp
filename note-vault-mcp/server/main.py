@@ -17,11 +17,6 @@ from .permissions import assert_side_effect_allowed
 from .schemas import SideEffects, ToolMetadata
 from .tools.notes import NotesService, register_notes_tools
 
-try:
-    from fastmcp import FastMCP  # type: ignore
-except Exception:  # pragma: no cover - fallback for environments without fastmcp
-    FastMCP = None
-
 ToolHandler: TypeAlias = Callable[[BaseModel, dict[str, Any] | None], BaseModel]
 
 
@@ -48,7 +43,6 @@ class LocalAdminMCP:
         self.config = config or _default_config(name)
         self.audit_logger = audit_logger
         self._tools: dict[str, _RegisteredTool] = {}
-        self._mcp = FastMCP(name=name) if FastMCP is not None else None
 
     def register_tool(
         self,
@@ -127,11 +121,27 @@ def create_server(
     audit_db_path: str | Path = "logs/audit.sqlite3",
 ) -> LocalAdminMCP:
     config = load_config(config_path)
-    config.vault.root_path.mkdir(parents=True, exist_ok=True)
+    _validate_vault_root(config.vault.root_path)
     logger = AuditLogger(audit_db_path)
     server = LocalAdminMCP(name=config.server.name, config=config, audit_logger=logger)
     register_notes_tools(server, NotesService(vault_root=config.vault.root_path))
     return server
+
+
+def _validate_vault_root(root: Path) -> None:
+    if not root.is_dir():
+        raise InvalidInputError(f"vault root not found: {root}")
+
+    required = [
+        root / "vault.json",
+        root / "vault.schema.json",
+        root / "_Templates",
+    ]
+    missing = [path.name for path in required if not path.exists()]
+    if missing:
+        raise InvalidInputError(
+            f"vault root is missing required paths: {', '.join(missing)}"
+        )
 
 
 def _default_config(name: str) -> AppConfig:

@@ -17,8 +17,9 @@ def test_missing_config_fails() -> None:
         load_config(Path("config/does-not-exist.yaml"))
 
 
-def test_relative_vault_path_rejected(tmp_path: Path) -> None:
-    path = tmp_path / "bad.yaml"
+def test_relative_vault_path_resolves_from_config(tmp_path: Path) -> None:
+    path = tmp_path / "config" / "config.yaml"
+    path.parent.mkdir()
     path.write_text(
         """
 server:
@@ -31,5 +32,5 @@ security:
         encoding="utf-8",
     )
 
-    with pytest.raises(InvalidInputError):
-        load_config(path)
+    config = load_config(path)
+    assert config.vault.root_path == (path.parent / "relative/path").resolve()

@@ -9,7 +9,7 @@ description = "Local-first MCP server for safe administrative tools"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp",
+    "mcp>=1.29,<2",
     "pydantic>=2",
     "pyyaml",
     "rich",

@@ -3,7 +3,8 @@ server:
   log_level: INFO
 
 vault:
-  root_path: /Users/daniel/repos/obsidian-note/vault
+  # Relative paths are resolved from this config file.
+  root_path: ../../vault
 
 security:
   allow_network_calls: false

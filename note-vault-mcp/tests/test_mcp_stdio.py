@@ -1,31 +1,76 @@
-from io import BytesIO
+from __future__ import annotations
 
-from server.mcp_stdio import _read_message
+import shutil
+import sys
+from pathlib import Path
 
-
-def test_read_message_invalid_header_does_not_signal_eof() -> None:
-    stream = BytesIO(b"Content-Length: nope\r\n\r\nContent-Length: 2\r\n\r\n{}")
-
-    first = _read_message(stream)
-    assert first.status == "invalid"
-
-    second = _read_message(stream)
-    assert second.status == "ok"
-    assert second.message == {}
+import anyio
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
 
 
-def test_read_message_invalid_json_does_not_signal_eof() -> None:
-    stream = BytesIO(b"Content-Length: 3\r\n\r\nabcContent-Length: 2\r\n\r\n{}")
+def test_official_client_can_initialize_list_and_call(tmp_path: Path) -> None:
+    project = Path(__file__).resolve().parents[1]
+    vault = tmp_path / "vault"
+    shutil.copytree(project.parent / "vault", vault)
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        """server:
+  name: note-vault-mcp
+vault:
+  root_path: vault
+security:
+  allow_network_calls: false
+""",
+        encoding="utf-8",
+    )
 
-    first = _read_message(stream)
-    assert first.status == "invalid"
+    async def exercise_server() -> None:
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=[
+                "-m",
+                "server.mcp_stdio",
+                "--config",
+                str(config),
+                "--audit-db",
+                str(tmp_path / "audit.sqlite3"),
+            ],
+            cwd=project,
+        )
+        async with stdio_client(params) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                initialized = await session.initialize()
+                assert initialized.serverInfo.name == "note-vault-mcp"
 
-    second = _read_message(stream)
-    assert second.status == "ok"
-    assert second.message == {}
+                tools = await session.list_tools()
+                names = {tool.name for tool in tools.tools}
+                assert "read_note" in names
+                assert "create_note" in names
+                assert next(
+                    tool for tool in tools.tools if tool.name == "read_note"
+                ).annotations.readOnlyHint is True
+                assert next(
+                    tool for tool in tools.tools if tool.name == "create_note"
+                ).annotations.readOnlyHint is False
 
+                result = await session.call_tool("get_vault_manifest", {})
+                assert result.isError is False
+                assert result.structuredContent is not None
+                assert result.structuredContent["manifest"]["version"] == "1.0"
 
-def test_read_message_eof_signals_eof_status() -> None:
-    stream = BytesIO(b"")
-    out = _read_message(stream)
-    assert out.status == "eof"
+                created = await session.call_tool(
+                    "create_note",
+                    {
+                        "note_type": "note",
+                        "title": "MCP Integration Probe",
+                        "frontmatter": {},
+                    },
+                )
+                assert created.isError is False
+                assert created.structuredContent == {
+                    "path": "11-Notes/mcp-integration-probe.md"
+                }
+                assert (vault / "11-Notes" / "mcp-integration-probe.md").is_file()
+
+    anyio.run(exercise_server)

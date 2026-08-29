@@ -44,7 +44,7 @@ class AppConfig(BaseModel):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
 
 
-DEFAULT_CONFIG_PATH = Path("config/config.yaml")
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
 
 
 def load_config(path: str | Path | None = None) -> AppConfig:
@@ -56,6 +56,15 @@ def load_config(path: str | Path | None = None) -> AppConfig:
     raw = yaml.safe_load(target.read_text(encoding="utf-8"))
     if raw is None:
         raise InvalidInputError("config file is empty")
+    if not isinstance(raw, dict):
+        raise InvalidInputError("config file must contain an object")
+
+    vault = raw.get("vault")
+    if isinstance(vault, dict) and "root_path" in vault:
+        configured_root = Path(str(vault["root_path"])).expanduser()
+        if not configured_root.is_absolute():
+            configured_root = (target.resolve().parent / configured_root).resolve()
+        raw = {**raw, "vault": {**vault, "root_path": configured_root}}
 
     try:
         return AppConfig.model_validate(raw)

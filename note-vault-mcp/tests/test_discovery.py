@@ -14,6 +14,7 @@ def test_v1_discovery_exposes_expected_tools(tmp_path: Path) -> None:
         '{"definitions": {"base": {"required": ["type", "created"], "properties": {"type": {"type": "string"}, "created": {"type": "string", "format": "date"}}}, "note": {"allOf": [{"$ref": "#/definitions/base"}]}}}',
         encoding="utf-8",
     )
+    (vault / "_Templates").mkdir()
 
     config = tmp_path / "config.yaml"
     config.write_text(

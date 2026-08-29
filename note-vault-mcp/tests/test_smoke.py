@@ -1,5 +1,9 @@
+from pathlib import Path
+
+import pytest
 from pydantic import BaseModel
 
+from server.errors import InvalidInputError
 from server.main import LocalAdminMCP, create_server
 from server.schemas import SideEffects
 
@@ -15,6 +19,20 @@ class OutModel(BaseModel):
 def test_create_server() -> None:
     server = create_server()
     assert server.name == "note-vault-mcp"
+
+
+def test_create_server_does_not_create_missing_vault(tmp_path: Path) -> None:
+    missing = tmp_path / "missing-vault"
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"vault:\n  root_path: {missing}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(InvalidInputError, match="vault root not found"):
+        create_server(config_path=config, audit_db_path=tmp_path / "audit.sqlite3")
+
+    assert not missing.exists()
 
 
 def test_register_and_invoke_tool() -> None:

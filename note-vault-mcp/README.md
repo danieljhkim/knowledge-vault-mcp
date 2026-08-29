@@ -2,7 +2,7 @@
 
 Local-first MCP-style tool server for operating on a structured Obsidian vault with a **small, deterministic, policy-aware** tool surface.
 
-This is intentionally **not** a generic note editor. The server exposes only the canonical tools defined in `PLAN.md` and enforces:
+This is intentionally **not** a generic note editor. The server exposes only the canonical tools documented below and enforces:
 - Manifest-based path resolution via `vault.json`
 - Frontmatter validation via `vault.schema.json`
 - Policy restrictions (journal read-only by default, decisions immutable, archive immutable)
@@ -35,7 +35,7 @@ security:
 ```
 
 Notes:
-- `vault.root_path` must be an absolute path.
+- `vault.root_path` may be absolute or relative to the config file.
 - Network calls are blocked by default (`allow_network_calls: false`).
 
 ## Canonical Tools
@@ -133,20 +133,28 @@ out = server.invoke_tool(
 print(out)
 ```
 
-## Connect From Claude Desktop (MCP)
+## Connect From Claude Code / Desktop (MCP)
 
 On macOS, Claude Desktop reads MCP servers from:
 - `~/Library/Application Support/Claude/claude_desktop_config.json`
 
-Add an entry like this (adjust paths to your environment):
+After `make install`, Claude Code can register the local stdio server directly:
+
+```bash
+claude mcp add --scope user note-vault -- \
+  note-vault-mcp \
+  --config /absolute/path/to/knowledge-vault-mcp/note-vault-mcp/config/config.yaml
+```
+
+For Claude Desktop, add an entry like this (adjust paths to your checkout):
 
 ```json
 {
   "mcpServers": {
     "note-vault-mcp": {
       "command": "note-vault-mcp",
-      "args": ["--config", "/Users/daniel/repos/obsidian-note/note-vault-mcp/config/config.yaml"],
-      "cwd": "/Users/daniel/repos/obsidian-note/note-vault-mcp"
+      "args": ["--config", "/absolute/path/to/knowledge-vault-mcp/note-vault-mcp/config/config.yaml"],
+      "cwd": "/absolute/path/to/knowledge-vault-mcp/note-vault-mcp"
     }
   }
 }
@@ -160,12 +168,22 @@ Notes:
 
 ## Connect From Codex (MCP)
 
-Codex supports MCP stdio servers via its MCP server configuration UI.
+After `make install`, register the server with Codex:
 
-Use the same command/args as Claude Desktop:
-- Command: `note-vault-mcp`
-- Args: `--config /absolute/path/to/note-vault-mcp/config/config.yaml`
-- Working directory: `/absolute/path/to/note-vault-mcp`
+```bash
+codex mcp add note-vault -- \
+  note-vault-mcp \
+  --config /absolute/path/to/knowledge-vault-mcp/note-vault-mcp/config/config.yaml
+```
+
+Equivalent `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.note-vault]
+command = "note-vault-mcp"
+args = ["--config", "/absolute/path/to/knowledge-vault-mcp/note-vault-mcp/config/config.yaml"]
+cwd = "/absolute/path/to/knowledge-vault-mcp/note-vault-mcp"
+```
 
 If you want to run without installing the console script:
 - Command: `python`
